@@ -82,6 +82,42 @@ export function publicError(error: unknown): {
   };
 }
 
+// Erros da montagem do quiz: só o Ollama participa, então a mensagem
+// fala em quiz e não cita o modelo fixo.
+export function quizPublicError(error: unknown): {
+  status: number;
+  message: string;
+} {
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return {
+      status: 504,
+      message:
+        "O Ollama demorou demais para montar o quiz. " +
+        "Tente novamente ou peça menos perguntas.",
+    };
+  }
+
+  if (
+    error instanceof ServiceError &&
+    error.service === "ollama" &&
+    error.status === 404
+  ) {
+    return {
+      status: 502,
+      message:
+        "O Ollama não encontrou o modelo configurado. " +
+        "Instale o modelo e tente novamente.",
+    };
+  }
+
+  return {
+    status: 502,
+    message:
+      "Não foi possível montar o quiz. " +
+      "Verifique se o Ollama está em execução e tente novamente.",
+  };
+}
+
 export function itemErrorMessage(error: unknown): string {
   if (error instanceof SyntaxError || error instanceof z.ZodError) {
     return "O resumo desta notícia veio em formato inválido.";

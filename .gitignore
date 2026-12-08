@@ -36,3 +36,11 @@ data/
 *.key
 *.p12
 *.pfx
+
+# webdev-flow (instalado pelo monks-webdev-flow; local, não versionar)
+PROJECT.md
+AGENTS.md
+.agents/
+.cursor/
+.cursorignore
+.mcp.json

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   articleSchema,
   newsQuerySchema,
+  quizModelSchema,
+  quizQuestionSchema,
+  quizRequestSchema,
   summarySchema,
 } from "./schemas.ts";
 
@@ -137,4 +140,180 @@ describe("summarySchema", () => {
       expect(summarySchema.safeParse(incomplete).success).toBe(false);
     },
   );
+});
+
+function fakeId(seed: number): string {
+  return seed.toString(16).padStart(64, "0");
+}
+
+const quizQuestion = {
+  prompt: "Qual é o fato central?",
+  options: ["Alpha", "Beta", "Gamma", "Delta"],
+  correctIndex: 0,
+  sourceIndex: 1,
+  evidence: "Trecho copiado do resumo da notícia",
+};
+
+describe("quizRequestSchema", () => {
+  it("aceita de 1 a 10 ids", () => {
+    expect(
+      quizRequestSchema.safeParse({ ids: [fakeId(1)] }).success,
+    ).toBe(true);
+    expect(
+      quizRequestSchema.safeParse({
+        ids: Array.from({ length: 10 }, (_, index) => fakeId(index)),
+      }).success,
+    ).toBe(true);
+  });
+
+  it("recusa lista vazia e lista acima de 10", () => {
+    expect(quizRequestSchema.safeParse({ ids: [] }).success).toBe(false);
+    expect(
+      quizRequestSchema.safeParse({
+        ids: Array.from({ length: 11 }, (_, index) => fakeId(index)),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("recusa ids repetidos", () => {
+    expect(
+      quizRequestSchema.safeParse({ ids: [fakeId(1), fakeId(1)] }).success,
+    ).toBe(false);
+  });
+
+  it.each(["noticia-1", "ABC", "A".repeat(64), `${fakeId(1)}0`])(
+    "recusa o id %s fora do formato sha256",
+    (id) => {
+      expect(quizRequestSchema.safeParse({ ids: [id] }).success).toBe(false);
+    },
+  );
+
+  it("ignora texto enviado pelo cliente", () => {
+    const parsed = quizRequestSchema.safeParse({
+      ids: [fakeId(1)],
+      items: [{ title: "texto do cliente" }],
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ ids: [fakeId(1)] });
+  });
+
+  describe("questionCount", () => {
+    const ids = (length: number) =>
+      Array.from({ length }, (_, index) => fakeId(index));
+
+    it("é opcional", () => {
+      expect(quizRequestSchema.safeParse({ ids: ids(5) }).success).toBe(true);
+    });
+
+    it("aceita valores dentro dos limites", () => {
+      for (const questionCount of [1, 2, 3]) {
+        expect(
+          quizRequestSchema.safeParse({ ids: ids(5), questionCount }).success,
+        ).toBe(true);
+      }
+    });
+
+    it("recusa abaixo do mínimo, acima do máximo e não inteiros", () => {
+      for (const questionCount of [0, 4, 2.5, "2", null]) {
+        expect(
+          quizRequestSchema.safeParse({ ids: ids(5), questionCount }).success,
+        ).toBe(false);
+      }
+    });
+
+    it("não pede mais perguntas do que notícias", () => {
+      expect(
+        quizRequestSchema.safeParse({ ids: ids(2), questionCount: 2 }).success,
+      ).toBe(true);
+      expect(
+        quizRequestSchema.safeParse({ ids: ids(2), questionCount: 3 }).success,
+      ).toBe(false);
+    });
+
+    it("fixa 1 pergunta para uma notícia", () => {
+      expect(
+        quizRequestSchema.safeParse({ ids: ids(1), questionCount: 1 }).success,
+      ).toBe(true);
+      expect(
+        quizRequestSchema.safeParse({ ids: ids(1), questionCount: 2 }).success,
+      ).toBe(false);
+    });
+  });
+});
+
+describe("quizRequestSchema: fresh", () => {
+  const ids = [fakeId(1), fakeId(2)];
+
+  it("aceita fresh booleano e é opcional", () => {
+    expect(quizRequestSchema.safeParse({ ids }).success).toBe(true);
+    expect(quizRequestSchema.safeParse({ ids, fresh: true }).success).toBe(true);
+    expect(quizRequestSchema.safeParse({ ids, fresh: false }).success).toBe(true);
+  });
+
+  it("recusa fresh que não é booleano", () => {
+    for (const fresh of ["true", 1, null]) {
+      expect(quizRequestSchema.safeParse({ ids, fresh }).success).toBe(false);
+    }
+  });
+});
+
+describe("quizQuestionSchema", () => {
+  it("aceita quatro alternativas, índice correto, fonte e trecho", () => {
+    expect(quizQuestionSchema.safeParse(quizQuestion).success).toBe(true);
+  });
+
+  it("recusa pergunta sem trecho ou sem fonte", () => {
+    expect(
+      quizQuestionSchema.safeParse({ ...quizQuestion, evidence: " " })
+        .success,
+    ).toBe(false);
+
+    const withoutSource: Record<string, unknown> = { ...quizQuestion };
+
+    delete withoutSource.sourceIndex;
+
+    expect(quizQuestionSchema.safeParse(withoutSource).success).toBe(false);
+  });
+
+  it.each([0, 11, 1.5])("recusa sourceIndex %s", (sourceIndex) => {
+    expect(
+      quizQuestionSchema.safeParse({ ...quizQuestion, sourceIndex }).success,
+    ).toBe(false);
+  });
+
+  it("deixa cada pergunta do modelo ser validada sozinha", () => {
+    const parsed = quizModelSchema.safeParse({
+      questions: [quizQuestion, { prompt: "quebrada" }],
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.questions).toHaveLength(2);
+  });
+
+  it("recusa índice fora da faixa", () => {
+    expect(
+      quizQuestionSchema.safeParse({ ...quizQuestion, correctIndex: 4 })
+        .success,
+    ).toBe(false);
+  });
+
+  it("recusa quantidade de alternativas diferente de quatro", () => {
+    expect(
+      quizQuestionSchema.safeParse({
+        ...quizQuestion,
+        options: ["Alpha", "Beta", "Gamma"],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("recusa alternativas repetidas", () => {
+    expect(
+      quizQuestionSchema.safeParse({
+        ...quizQuestion,
+        options: ["Alpha", "Alpha", "Gamma", "Delta"],
+      }).success,
+    ).toBe(false);
+  });
+
 });

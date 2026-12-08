@@ -46,3 +46,11 @@ export type NewsStreamEvent =
   | { event: "item"; data: News }
   | { event: "item-error"; data: ItemError }
   | { event: "done"; data: NewsStreamDone };
+
+export type QuizQuestion = {
+  prompt: string;
+  options: [string, string, string, string];
+  correctIndex: 0 | 1 | 2 | 3;
+  sourceId: string;
+  evidence: string;
+};

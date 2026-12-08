@@ -18,6 +18,7 @@ A interface utiliza React, TypeScript e um carrossel manual com Swiper.js.
 - Carrossel manual, sem reprodução automática.
 - Exibição de fonte, data, palavras-chave e imagem, quando disponível.
 - Placeholder para imagens ausentes ou com falha.
+- Quiz com perguntas de quatro alternativas sobre as notícias, com trecho e fonte após cada resposta.
 - Estados de carregamento e erro em uma tela dedicada.
 - Cache temporário para reduzir consultas e processamento.
 
@@ -168,11 +169,22 @@ O comando `preview` não inicia o backend. Para utilizar a aplicação nesse mod
 ## Como utilizar
 
 1. Selecione **Últimas de tecnologia** ou **Destaques de tecnologia**.
-2. Escolha a quantidade de notícias.
+2. Escolha a quantidade de notícias e a quantidade de perguntas do quiz (de 1 a 3, no máximo uma pergunta por notícia; com 1 notícia o quiz tem 1 pergunta e o seletor fica desabilitado). O padrão é o máximo possível: 3 perguntas com 3 ou mais notícias.
 3. Clique em **Explorar notícias**.
 4. Os cards aparecem conforme cada resumo fica pronto. Voltar às opções cancela a geração em andamento.
 5. Navegue pelo carrossel usando setas, indicadores, teclado ou gesto de deslizar.
 6. Utilize o link da publicação para conferir a fonte original.
+7. Com os cards prontos, clique em **Fazer quiz** (a montagem começa na hora, com a quantidade escolhida no passo 2, ajustada se alguma notícia tiver falhado) e responda perguntas de quatro alternativas sobre os resumos. Durante a montagem há um botão **Cancelar** e, se outra geração estiver na frente, um aviso com a posição na fila. Depois de cada resposta, a tela mostra o trecho do resumo que a sustenta e a fonte. No fim, o resultado mostra a porcentagem e revisa as perguntas erradas, com a sua resposta, a correta e o trecho.
+
+As gerações (notícias e quiz) entram em uma fila e o Ollama atende uma por vez. Quem chega com o Ollama ocupado espera a vez, e cancelar a tela tira o pedido da fila. Com mais de 3 pedidos esperando, o backend responde 429. O limite geral de 30 requisições por minuto em `/api` também responde 429, sempre em JSON com o campo `error`. `GET /api/image-proxy` tem limite próprio de 60 por minuto (o PDF pede uma imagem por notícia) e não conta no limite geral. Falhas do Ollama no quiz têm mensagens próprias: 504 quando demora demais, 502 quando o modelo não existe ou o Ollama está fora do ar.
+
+O quiz usa `POST /api/quiz`, que recebe os ids das notícias e, opcionalmente, `questionCount`. A quantidade vai de 1 a 3 e nunca passa do número de notícias (1 notícia, 1 pergunta). Sem `questionCount`, o padrão é o máximo. Cada notícia rende uma única pergunta; quando há mais notícias que perguntas, o servidor sorteia quais entram e manda só elas ao modelo, o que também reduz o contexto. Uma nova tentativa após falha sorteia de novo. Valores fora do limite recebem 400. O resultado em cache vale por conjunto de notícias e quantidade de perguntas, e a chave também leva o hash do prompt, então mudar o prompt descarta quizzes antigos. O backend busca o texto do que ele mesmo entregou, em memória, por 30 minutos. Se o servidor reiniciar ou esse prazo passar, a API responde 410 e a tela oferece **Buscar notícias de novo**. Cada pergunta traz a notícia de origem e um trecho do resumo, que o backend confere. O trecho exibido é sempre o texto original do resumo (com acentos e pontuação), recortado a partir do que o modelo indicou, e não o texto do modelo. A alternativa correta precisa aparecer no trecho: respostas curtas, como "50%" ou "5 anos", só passam se estiverem inteiras nele, o que na prática descarta perguntas de sim ou não. Cada notícia rende no máximo uma pergunta. Perguntas que não passam na conferência são descartadas, e o quiz só é entregue com pelo menos metade das perguntas pedidas (3 pedidas aceitam 2; 2 pedidas exigem 2) válidas. A geração usa `temperature: 0`; se um quiz falhar por qualidade, repetir o mesmo pedido em até 10 minutos usa uma temperatura maior e uma semente nova, para não repetir o resultado. O pedido ao Ollama define `num_ctx` conforme o tamanho dos resumos, de 4096 (o comum) até 8192 (resumos longos); se o Ollama avisar que cortou a resposta (`done_reason: "length"`), o backend registra um aviso no log.
+
+Na tela de resultado, **Refazer** repete as mesmas perguntas; **Novo quiz** pede perguntas diferentes. Para isso o cliente envia `fresh: true` em `POST /api/quiz`: o servidor ignora o cache, usa temperatura maior com semente nova, manda ao modelo os enunciados do quiz anterior (`alreadyAsked`), descarta perguntas com o mesmo enunciado ou o mesmo trecho e, no sorteio, prefere notícias que ainda não renderam pergunta. O quiz novo substitui o do cache. Só o último quiz de cada conjunto de notícias e quantidade é lembrado, então um novo quiz evita apenas a rodada anterior. Com poucas notícias ou resumos curtos pode não haver fato novo: nesse caso a API responde o erro de qualidade e o quiz anterior continua em cache. O quiz novo não grava a marca de falha, e quem tenta de novo repete o mesmo modo.
+
+Quando o quiz precisa ser gerado, `POST /api/quiz` responde em SSE com os eventos `queue` (`ahead`: gerações na frente), `questions` (o quiz) e `error` (`status` e `message`, como 429 de fila cheia, 502 ou 504). Resposta em cache, 400 e 410 continuam em JSON. Pedidos idênticos ao mesmo tempo (duplo clique, duas abas) compartilham a mesma geração; ela só é cancelada quando o último interessado sai.
+
+Durante o quiz, as teclas 1 a 4 escolhem a alternativa e Enter avança. Depois de responder, cada alternativa mostra ícone e texto ("Correta", "Sua resposta, incorreta"), além da cor.
 
 O primeiro processamento pode demorar mais enquanto o Ollama carrega o modelo na memória.
 
@@ -290,7 +302,7 @@ No carrossel, as imagens são carregadas diretamente pelo navegador, quando disp
 
 - Imagens ausentes ou com falha são substituídas pelo placeholder.
 - A exportação em PDF pede cada imagem a `GET /api/image-proxy`. O backend só busca URLs HTTP ou HTTPS públicas, recusa endereços locais e devolve JPEG.
-- Se alguma imagem não puder entrar no PDF, a exportação continua e o aviso informa quantas ficaram de fora.
+- Se alguma imagem não puder entrar no PDF, a exportação continua e o aviso informa quantas ficaram de fora. Quando a causa é o limite de requisições do proxy (429), o aviso diz que as imagens ficaram de fora por excesso de requisições e pede para aguardar um minuto e exportar de novo.
 - A política `no-referrer` evita enviar o referenciador no carrossel.
 - O servidor da imagem pode receber o IP do usuário no carrossel, ou o IP desta máquina quando o PDF é gerado.
 

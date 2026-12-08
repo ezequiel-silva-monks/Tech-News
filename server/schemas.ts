@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidQuizQuestionCount } from "../shared/quiz.ts";
 import { safeUrl } from "./lib/security.ts";
 
 export const MAX_NEWS = 10;
@@ -46,6 +47,7 @@ export const ollamaChatSchema = z.object({
   message: z.object({
     content: z.string(),
   }),
+  done_reason: z.string().optional(),
 });
 
 export const outputFormat = {
@@ -83,3 +85,103 @@ export const ollamaTagsSchema = z.object({
 export const imageProxyQuerySchema = z.object({
   url: z.string().min(1).max(2_000),
 });
+
+// O id é o sha256 hexadecimal da URL (ver articleId em index.ts).
+export const articleIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const quizRequestSchema = z
+  .object({
+    ids: z
+      .array(articleIdSchema)
+      .min(1)
+      .max(MAX_NEWS)
+      .refine((ids) => new Set(ids).size === ids.length, "Ids repetidos."),
+    questionCount: z.number().int().optional(),
+    // Pede perguntas novas, diferentes das do quiz em cache.
+    fresh: z.boolean().optional(),
+  })
+  .refine(
+    (body) =>
+      body.questionCount === undefined ||
+      isValidQuizQuestionCount(body.questionCount, body.ids.length),
+    {
+      message: "Quantidade de perguntas fora do limite.",
+      path: ["questionCount"],
+    },
+  );
+
+export const quizQuestionSchema = z
+  .object({
+    prompt: z.string().trim().min(1).max(400),
+    sourceIndex: z.number().int().min(1).max(MAX_NEWS),
+    evidence: z.string().trim().min(1).max(400),
+    options: z.tuple([
+      z.string().trim().min(1).max(300),
+      z.string().trim().min(1).max(300),
+      z.string().trim().min(1).max(300),
+      z.string().trim().min(1).max(300),
+    ]),
+    correctIndex: z.union([
+      z.literal(0),
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+    ]),
+  })
+  .refine(
+    (question) => new Set(question.options).size === 4,
+    "As alternativas devem ser diferentes.",
+  );
+
+export type QuizModelQuestion = z.infer<typeof quizQuestionSchema>;
+
+// Cada pergunta é validada sozinha: uma inválida não derruba as demais.
+export const quizModelSchema = z.object({
+  questions: z.array(z.unknown()),
+});
+
+export function quizOutputFormat(questionCount: number, itemCount: number) {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      questions: {
+        type: "array",
+        minItems: questionCount,
+        maxItems: questionCount,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            prompt: { type: "string" },
+            options: {
+              type: "array",
+              minItems: 4,
+              maxItems: 4,
+              items: { type: "string" },
+            },
+            correctIndex: {
+              type: "integer",
+              minimum: 0,
+              maximum: 3,
+            },
+            sourceIndex: {
+              type: "integer",
+              minimum: 1,
+              maximum: itemCount,
+            },
+            evidence: { type: "string" },
+          },
+          required: [
+            "prompt",
+            "options",
+            "correctIndex",
+            "sourceIndex",
+            "evidence",
+          ],
+        },
+      },
+    },
+    required: ["questions"],
+  } as const;
+}

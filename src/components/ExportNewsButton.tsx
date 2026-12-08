@@ -166,11 +166,16 @@ function bodyFontSize(article: ExportableNews): number {
  * Busca somente a imagem já informada pela API, pelo proxy local.
  * Não consulta a GNews e não acessa o corpo da matéria.
  *
- * URL ausente não é falha. Falha do proxy volta como null para o PDF
- * seguir sem essa imagem e o aviso contar a omissão.
+ * URL ausente não é falha. Falha do proxy volta sem imagem para o PDF
+ * seguir sem ela e o aviso contar a omissão; `limited` marca o caso do
+ * limite de requisições (429), que pede para aguardar e exportar de novo.
  */
-async function prepareImage(url: string | null): Promise<string | null> {
-  if (!url) return null;
+type PreparedImage = { image: string | null; limited: boolean };
+
+async function prepareImage(url: string | null): Promise<PreparedImage> {
+  const none: PreparedImage = { image: null, limited: false };
+
+  if (!url) return none;
 
   try {
     const params = new URLSearchParams({ url });
@@ -179,17 +184,19 @@ async function prepareImage(url: string | null): Promise<string | null> {
     });
     const contentType = response.headers.get("content-type") ?? "";
 
+    if (response.status === 429) return { image: null, limited: true };
+
     if (!response.ok || !contentType.includes("image/jpeg")) {
-      return null;
+      return none;
     }
 
     const blob = await response.blob();
 
     if (blob.size > 5 * 1024 * 1024) {
-      return null;
+      return none;
     }
 
-    return await new Promise<string | null>((resolve) => {
+    const image = await new Promise<string | null>((resolve) => {
       const reader = new FileReader();
 
       reader.onload = () => {
@@ -201,8 +208,10 @@ async function prepareImage(url: string | null): Promise<string | null> {
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(blob);
     });
+
+    return { image, limited: false };
   } catch {
-    return null;
+    return none;
   }
 }
 
@@ -326,13 +335,17 @@ export default function ExportNewsButton({
     try {
       const prepared: PreparedNews[] = [];
       let missingImages = 0;
+      let limitedImages = 0;
 
       // Sequencial para evitar vários downloads simultâneos.
       for (const article of news) {
-        const pdfImage = await prepareImage(article.imageUrl);
+        const { image: pdfImage, limited } = await prepareImage(
+          article.imageUrl,
+        );
 
         if (article.imageUrl && !pdfImage) {
-          missingImages += 1;
+          if (limited) limitedImages += 1;
+          else missingImages += 1;
         }
 
         prepared.push({
@@ -361,13 +374,25 @@ export default function ExportNewsButton({
         URL.revokeObjectURL(objectUrl);
       }, 60_000);
 
+      const notices: string[] = [];
+
+      if (limitedImages > 0) {
+        notices.push(
+          limitedImages === 1
+            ? "O PDF foi gerado, mas 1 imagem ficou de fora por excesso de requisições. Aguarde um minuto e exporte de novo."
+            : `O PDF foi gerado, mas ${limitedImages} imagens ficaram de fora por excesso de requisições. Aguarde um minuto e exporte de novo.`,
+        );
+      }
+
       if (missingImages > 0) {
-        setError(
+        notices.push(
           missingImages === 1
             ? "O PDF foi gerado, mas 1 imagem não pôde ser incluída."
             : `O PDF foi gerado, mas ${missingImages} imagens não puderam ser incluídas.`,
         );
       }
+
+      if (notices.length > 0) setError(notices.join(" "));
     } catch {
       setError(
         "Não foi possível gerar o PDF. Tente novamente.",

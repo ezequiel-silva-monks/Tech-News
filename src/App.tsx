@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { clampQuizQuestionCount } from "../shared/quiz.ts";
 import type {
   HealthReport,
   ItemError,
@@ -10,7 +11,10 @@ import type {
 import ExportNewsButton from "./components/ExportNewsButton";
 import NewsCarousel, { type Slide } from "./components/NewsCarousel";
 import QueryForm from "./components/QueryForm";
+import QuizPanel from "./components/QuizPanel";
+import { formatElapsed } from "./formatElapsed";
 import { readServerSentEvents } from "./parseSse";
+import { useQuiz } from "./useQuiz";
 
 import "./styles.css";
 
@@ -130,13 +134,6 @@ function progressMessage(progress: StreamProgress): string {
   return `Resumo ${progress.completed} de ${progress.total}.`;
 }
 
-function formatElapsed(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
 type HistoryView = {
   view?: "news" | "options";
 };
@@ -144,6 +141,8 @@ type HistoryView = {
 export default function App() {
   const [category, setCategory] = useState<NewsCategory | null>(null);
   const [count, setCount] = useState(5);
+  // null = padrão automático, que acompanha a quantidade de notícias.
+  const [questionChoice, setQuestionChoice] = useState<number | null>(null);
   const [slides, setSlides] = useState<Slide[]>([]);
   const [progress, setProgress] = useState<StreamProgress>({
     completed: 0,
@@ -166,6 +165,10 @@ export default function App() {
     slide.type === "item" ? [slide.article] : [],
   );
   const hasItemError = slides.some((slide) => slide.type === "error");
+
+  const quiz = useQuiz(successfulNews, questionChoice);
+  const closeQuiz = quiz.close;
+  const quizOpen = quiz.state.phase !== "idle";
 
   useEffect(() => {
     return () => controllerRef.current?.abort();
@@ -231,7 +234,8 @@ export default function App() {
     setLoading(false);
     setError("");
     setElapsedSeconds(0);
-  }, []);
+    closeQuiz();
+  }, [closeQuiz]);
 
   useEffect(() => {
     returnToOptionsRef.current = returnToOptions;
@@ -286,6 +290,7 @@ export default function App() {
     setSlides([]);
     setProgress({ completed: 0, total: null });
     setError("");
+    closeQuiz();
     setLoading(true);
 
     try {
@@ -502,7 +507,7 @@ export default function App() {
             </p>
           )}
 
-          {!loading && hasItemError && (
+          {!quizOpen && !loading && hasItemError && (
             <div className="form-actions stream-status">
               <button
                 type="button"
@@ -514,7 +519,32 @@ export default function App() {
             </div>
           )}
 
-          {slides.length > 0 && <NewsCarousel slides={slides} />}
+          {!quizOpen && !loading && successfulNews.length > 0 && (
+            <div className="form-actions stream-status">
+              <button
+                type="button"
+                className="button button--primary"
+                onClick={() => void quiz.start()}
+              >
+                Fazer quiz
+              </button>
+            </div>
+          )}
+
+          {quizOpen ? (
+            <QuizPanel
+              key={successfulNews.map((item) => item.id).join(",")}
+              news={successfulNews}
+              quiz={quiz.state}
+              onRetry={() => void quiz.retry()}
+              onNewQuiz={() => void quiz.start({ fresh: true })}
+              onCancel={closeQuiz}
+              onClose={closeQuiz}
+              onRefreshNews={() => void loadNews()}
+            />
+          ) : (
+            slides.length > 0 && <NewsCarousel slides={slides} />
+          )}
         </div>
       </main>
     );
@@ -539,9 +569,11 @@ export default function App() {
         <QueryForm
           category={category}
           count={count}
+          questionCount={clampQuizQuestionCount(questionChoice, count)}
           loading={loading}
           onCategoryChange={setCategory}
           onCountChange={setCount}
+          onQuestionCountChange={setQuestionChoice}
           onSubmit={() => void loadNews()}
         />
       </div>
