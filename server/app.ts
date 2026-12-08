@@ -2,19 +2,20 @@ import { createHash } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
-import { quizQuestionLimits } from "../shared/quiz.ts";
+import { clampQuizQuestionCount, quizQuestionLimits } from "../shared/quiz.ts";
 import type { News, NewsSummary, QuizQuestion } from "../shared/types.ts";
 import { LANGUAGE, MODEL, ORIGIN } from "./config.ts";
 import {
   errorDetails,
   itemErrorMessage,
   publicError,
+  quizPublicError,
 } from "./lib/errors.ts";
 import {
   GENERATION_BUSY_MESSAGE,
   generationQueue,
 } from "./lib/generation-queue.ts";
-import { joinQuizJob } from "./lib/quiz-jobs.ts";
+import { joinQuizJob, QUIZ_CACHE_TTL } from "./lib/quiz-jobs.ts";
 import { getCached, setCached } from "./lib/memory-cache.ts";
 import { recallNews, rememberNews } from "./lib/news-store.ts";
 import { plainText, safeUrl } from "./lib/security.ts";
@@ -30,7 +31,7 @@ import {
   PROMPT_HASH,
   summarize,
 } from "./services/ollama.ts";
-import { buildQuizCacheKey } from "./services/quiz.ts";
+import { buildQuizCacheKey, createQuiz } from "./services/quiz.ts";
 import {
   buildSummaryKey,
   deleteSummary,
@@ -98,6 +99,49 @@ function articleId(url: string): string {
 // Resposta quando a fila de gerações já está cheia.
 const generationBusy = { error: GENERATION_BUSY_MESSAGE };
 
+async function streamQuizForNews(
+  res: express.Response,
+  news: News[],
+  quizCount: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (
+    quizCount <= 0 ||
+    news.length === 0 ||
+    signal.aborted ||
+    res.writableEnded
+  ) {
+    return;
+  }
+
+  const target = clampQuizQuestionCount(quizCount, news.length);
+  const quizCacheKey = buildQuizCacheKey(news, target);
+  const cachedQuiz = getCached<QuizQuestion[]>(quizCacheKey);
+
+  if (cachedQuiz) {
+    writeEvent(res, "quiz", { questions: cachedQuiz });
+    return;
+  }
+
+  writeEvent(res, "stage", { stage: "quiz" });
+
+  try {
+    const questions = await createQuiz(news, target, signal);
+
+    if (signal.aborted || res.writableEnded) return;
+
+    setCached(quizCacheKey, questions, QUIZ_CACHE_TTL);
+    writeEvent(res, "quiz", { questions });
+  } catch (error) {
+    if (signal.aborted || res.writableEnded) return;
+
+    console.error("[GET /api/news:quiz]", errorDetails(error));
+    writeEvent(res, "quiz-error", {
+      message: quizPublicError(error).message,
+    });
+  }
+}
+
 app.get("/api/news", async (req, res) => {
   const query = newsQuerySchema.safeParse(req.query);
 
@@ -109,7 +153,7 @@ app.get("/api/news", async (req, res) => {
     return;
   }
 
-  const { category, count } = query.data;
+  const { category, count, quizCount } = query.data;
 
   const listKey =
     `list:${MODEL}:${PROMPT_HASH}:${LANGUAGE}:${category}:${count}`;
@@ -117,24 +161,36 @@ app.get("/api/news", async (req, res) => {
   const cached = getCached<News[]>(listKey);
 
   if (cached) {
-    try {
-      // Renova a validade das notícias que o quiz pode usar.
-      for (const item of cached) rememberNews(item);
+    // Renova a validade das notícias que o quiz pode usar.
+    for (const item of cached) rememberNews(item);
 
-      replayCachedNews(res, cached, count);
-    } catch (error) {
-      console.error("[GET /api/news]", errorDetails(error));
+    const needsQuiz = quizCount > 0 && cached.length > 0;
+    const cachedQuiz = needsQuiz
+      ? getCached<QuizQuestion[]>(
+          buildQuizCacheKey(
+            cached,
+            clampQuizQuestionCount(quizCount, cached.length),
+          ),
+        )
+      : undefined;
 
-      if (!res.headersSent) {
-        res.status(502).json({
-          error: "Não foi possível preparar as notícias.",
-        });
-      } else if (!res.writableEnded) {
-        res.end();
+    if (!needsQuiz || cachedQuiz) {
+      try {
+        replayCachedNews(res, cached, count, cachedQuiz);
+      } catch (error) {
+        console.error("[GET /api/news]", errorDetails(error));
+
+        if (!res.headersSent) {
+          res.status(502).json({
+            error: "Não foi possível preparar as notícias.",
+          });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
       }
-    }
 
-    return;
+      return;
+    }
   }
 
   // O abort e o listener nascem antes da espera: cancelar a tela
@@ -164,6 +220,33 @@ app.get("/api/news", async (req, res) => {
     }
 
     release = slot.release;
+
+    if (cached) {
+      beginSse(res);
+      writeEvent(res, "meta", {
+        total: cached.length,
+        requested: count,
+      });
+
+      for (const item of cached) {
+        if (clientAbort.signal.aborted || res.writableEnded) return;
+
+        writeEvent(res, "item", item);
+      }
+
+      await streamQuizForNews(res, cached, quizCount, clientAbort.signal);
+
+      if (!clientAbort.signal.aborted && !res.writableEnded) {
+        writeEvent(res, "done", {
+          delivered: cached.length,
+          failed: 0,
+        });
+        streamClosed = true;
+        res.end();
+      }
+
+      return;
+    }
 
     const articles = await getArticles(category, clientAbort.signal);
 
@@ -247,6 +330,8 @@ app.get("/api/news", async (req, res) => {
         });
       }
     }
+
+    await streamQuizForNews(res, news, quizCount, clientAbort.signal);
 
     if (!clientAbort.signal.aborted && !res.writableEnded) {
       writeEvent(res, "done", {

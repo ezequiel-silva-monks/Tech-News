@@ -29,7 +29,7 @@ function isCorrectIndex(value: unknown): value is QuizQuestion["correctIndex"] {
   return value === 0 || value === 1 || value === 2 || value === 3;
 }
 
-function isQuizQuestion(value: unknown): value is QuizQuestion {
+export function isQuizQuestion(value: unknown): value is QuizQuestion {
   if (!value || typeof value !== "object") return false;
 
   const question = value as QuizQuestion;
@@ -91,10 +91,12 @@ function messageOf(payload: unknown, fallback: string): string {
   return typeof message === "string" && message ? message : fallback;
 }
 
-// O pedido do quiz mora aqui (e não no painel): ele nasce do clique em
-// "Fazer quiz" e pode ser cancelado de qualquer tela.
+// O pedido do quiz mora aqui (e não no painel): ele pode vir pronto no fluxo
+// de notícias ou nascer do clique em "Fazer quiz" / "Novo quiz".
 export function useQuiz(news: News[], questionCount: number | null) {
   const [state, setState] = useState<QuizState>({ phase: "idle" });
+  // Perguntas prontas da consulta atual (pré-carregadas ou geradas sob demanda).
+  const [questions, setQuestions] = useState<QuizQuestion[] | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   // Modo do último pedido: "Tentar novamente" repete o mesmo tipo de quiz.
   const freshRef = useRef(false);
@@ -109,6 +111,23 @@ export function useQuiz(news: News[], questionCount: number | null) {
     controllerRef.current = null;
     setState({ phase: "idle" });
   }, []);
+
+  const reset = useCallback(() => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setState({ phase: "idle" });
+    setQuestions(null);
+  }, []);
+
+  const hydrate = useCallback((ready: QuizQuestion[]) => {
+    setQuestions(ready);
+  }, []);
+
+  const openReady = useCallback(() => {
+    if (!questions) return;
+
+    setState({ phase: "ready", questions });
+  }, [questions]);
 
   // `fresh`: pede perguntas novas, diferentes das do quiz anterior.
   async function start({ fresh = false }: { fresh?: boolean } = {}) {
@@ -167,6 +186,7 @@ export function useQuiz(news: News[], questionCount: number | null) {
               throw new QuizRequestError("O backend não enviou o quiz.");
             }
 
+            setQuestions(payload.questions);
             setState({ phase: "ready", questions: payload.questions });
             return;
           }
@@ -195,6 +215,7 @@ export function useQuiz(news: News[], questionCount: number | null) {
         throw new QuizRequestError("O backend não enviou o quiz.");
       }
 
+      setQuestions(payload.questions);
       setState({ phase: "ready", questions: payload.questions });
     } catch (caught) {
       if (controller.signal.aborted) return;
@@ -216,5 +237,14 @@ export function useQuiz(news: News[], questionCount: number | null) {
     return start({ fresh: freshRef.current });
   }
 
-  return { state, start, retry, close };
+  return {
+    state,
+    questions,
+    hydrate,
+    openReady,
+    start,
+    retry,
+    close,
+    reset,
+  };
 }

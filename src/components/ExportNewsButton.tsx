@@ -9,7 +9,7 @@ import {
   View,
   pdf,
 } from "@react-pdf/renderer";
-import type { News } from "../../shared/types.ts";
+import type { News, QuizQuestion } from "../../shared/types.ts";
 
 export type ExportableNews = News;
 
@@ -142,7 +142,111 @@ const styles = StyleSheet.create({
     fontSize: 9,
     color: colors.text,
   },
+
+  quizCard: {
+    flex: 1,
+    padding: 36,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    justifyContent: "space-between",
+  },
+
+  quizBadge: {
+    marginBottom: 14,
+    color: colors.tagBorder,
+    fontFamily: "Helvetica-Bold",
+    fontSize: 13,
+  },
+
+  quizPrompt: {
+    marginBottom: 24,
+    color: colors.accent,
+    fontFamily: "Helvetica-Bold",
+    fontSize: 26,
+    lineHeight: 1.25,
+  },
+
+  quizOptions: {
+    marginBottom: 18,
+  },
+
+  quizOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    borderRadius: 12,
+    backgroundColor: colors.background,
+  },
+
+  quizOptionCorrect: {
+    backgroundColor: "rgba(0, 220, 124, 0.18)",
+    borderWidth: 2,
+    borderColor: colors.accent,
+  },
+
+  quizOptionLetter: {
+    width: 28,
+    marginRight: 14,
+    color: colors.accent,
+    fontFamily: "Helvetica-Bold",
+    fontSize: 15,
+  },
+
+  quizOptionText: {
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 1.35,
+    color: colors.text,
+  },
+
+  quizOptionTag: {
+    marginLeft: 12,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+    color: colors.surface,
+    fontFamily: "Helvetica-Bold",
+    fontSize: 10,
+  },
+
+  quizEvidenceBox: {
+    marginTop: 6,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.accent,
+    backgroundColor: colors.background,
+  },
+
+  quizEvidenceLabel: {
+    marginBottom: 6,
+    color: colors.tagBorder,
+    fontFamily: "Helvetica-Bold",
+    fontSize: 11,
+  },
+
+  quizEvidenceText: {
+    fontSize: 13,
+    lineHeight: 1.4,
+    color: colors.text,
+  },
+
+  quizSourceRow: {
+    marginTop: 12,
+    fontSize: 11,
+    lineHeight: 1.4,
+    color: colors.text,
+  },
 });
+
+const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "long",
@@ -215,12 +319,20 @@ async function prepareImage(url: string | null): Promise<PreparedImage> {
   }
 }
 
-function NewsDocument({ news }: { news: PreparedNews[] }) {
+function NewsDocument({
+  news,
+  quizQuestions,
+}: {
+  news: PreparedNews[];
+  quizQuestions: QuizQuestion[];
+}) {
+  const totalPages = news.length + quizQuestions.length * 2;
+
   return (
     <Document
-      title="Tech News — Notícias de tecnologia"
+      title="Tech News — Apresentação de notícias e quiz"
       author="Tech News"
-      subject="Resumos de notícias gerados localmente com Ollama"
+      subject="Resumos de notícias e quiz gerados localmente com Ollama"
       language="pt-BR"
     >
       {news.map((article, index) => {
@@ -309,10 +421,124 @@ function NewsDocument({ news }: { news: PreparedNews[] }) {
             </View>
 
             <Text style={styles.pageNumber}>
-              {index + 1} / {news.length}
+              {index + 1} / {totalPages}
             </Text>
           </Page>
         );
+      })}
+
+      {quizQuestions.flatMap((question, questionIndex) => {
+        const questionPageNumber = news.length + questionIndex * 2 + 1;
+        const answerPageNumber = questionPageNumber + 1;
+        const source = news.find((item) => item.id === question.sourceId);
+
+        return [
+          <Page
+            key={`quiz-q-${questionIndex}`}
+            size="A3"
+            orientation="landscape"
+            style={styles.page}
+            wrap={false}
+          >
+            <View style={styles.quizCard}>
+              <View>
+                <Text style={styles.quizBadge}>
+                  Quiz · Pergunta {questionIndex + 1} de {quizQuestions.length}
+                </Text>
+
+                <Text style={styles.quizPrompt}>{question.prompt}</Text>
+
+                <View style={styles.quizOptions}>
+                  {question.options.map((option, optionIndex) => (
+                    <View key={optionIndex} style={styles.quizOption}>
+                      <Text style={styles.quizOptionLetter}>
+                        {OPTION_LETTERS[optionIndex]})
+                      </Text>
+                      <Text style={styles.quizOptionText}>{option}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              <Text style={styles.disclaimer}>
+                Quiz gerado por IA a partir dos resumos das notícias desta
+                apresentação.
+              </Text>
+            </View>
+
+            <Text style={styles.pageNumber}>
+              {questionPageNumber} / {totalPages}
+            </Text>
+          </Page>,
+
+          <Page
+            key={`quiz-a-${questionIndex}`}
+            size="A3"
+            orientation="landscape"
+            style={styles.page}
+            wrap={false}
+          >
+            <View style={styles.quizCard}>
+              <View>
+                <Text style={styles.quizBadge}>
+                  Quiz · Resposta {questionIndex + 1} de {quizQuestions.length}
+                </Text>
+
+                <Text style={styles.quizPrompt}>{question.prompt}</Text>
+
+                <View style={styles.quizOptions}>
+                  {question.options.map((option, optionIndex) => {
+                    const isCorrect = optionIndex === question.correctIndex;
+
+                    return (
+                      <View
+                        key={optionIndex}
+                        style={
+                          isCorrect
+                            ? [styles.quizOption, styles.quizOptionCorrect]
+                            : styles.quizOption
+                        }
+                      >
+                        <Text style={styles.quizOptionLetter}>
+                          {OPTION_LETTERS[optionIndex]})
+                        </Text>
+                        <Text style={styles.quizOptionText}>{option}</Text>
+                        {isCorrect && (
+                          <Text style={styles.quizOptionTag}>Correta</Text>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.quizEvidenceBox}>
+                  <Text style={styles.quizEvidenceLabel}>Trecho do resumo</Text>
+                  <Text style={styles.quizEvidenceText}>
+                    {question.evidence}
+                  </Text>
+                </View>
+
+                {source && (
+                  <Text style={styles.quizSourceRow}>
+                    Fonte: {source.sourceName} —{" "}
+                    <Link src={source.sourceUrl} style={styles.link}>
+                      {source.title}
+                    </Link>
+                  </Text>
+                )}
+              </View>
+
+              <Text style={styles.disclaimer}>
+                Resumo e quiz por IA baseados no conteúdo disponibilizado pela
+                GNews, que pode estar incompleto. Confira a fonte original.
+              </Text>
+            </View>
+
+            <Text style={styles.pageNumber}>
+              {answerPageNumber} / {totalPages}
+            </Text>
+          </Page>,
+        ];
       })}
     </Document>
   );
@@ -320,8 +546,10 @@ function NewsDocument({ news }: { news: PreparedNews[] }) {
 
 export default function ExportNewsButton({
   news,
+  quizQuestions = [],
 }: {
   news: ExportableNews[];
+  quizQuestions?: QuizQuestion[];
 }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -355,7 +583,7 @@ export default function ExportNewsButton({
       }
 
       const blob = await pdf(
-        <NewsDocument news={prepared} />,
+        <NewsDocument news={prepared} quizQuestions={quizQuestions} />,
       ).toBlob();
 
       const objectUrl = URL.createObjectURL(blob);
@@ -363,7 +591,7 @@ export default function ExportNewsButton({
 
       link.href = objectUrl;
       link.download =
-        `tech-news-${new Date().toISOString().slice(0, 10)}.pdf`;
+        `tech-news-apresentacao-${new Date().toISOString().slice(0, 10)}.pdf`;
 
       document.body.appendChild(link);
       link.click();
@@ -410,7 +638,9 @@ export default function ExportNewsButton({
         disabled={exporting || news.length === 0}
         onClick={() => void exportPdf()}
       >
-        {exporting ? "Gerando PDF…" : "Exportar notícias em PDF"}
+        {exporting
+          ? "Gerando apresentação em PDF…"
+          : "Exportar apresentação em PDF"}
       </button>
 
       {exporting && (

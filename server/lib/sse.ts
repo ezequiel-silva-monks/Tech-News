@@ -1,5 +1,5 @@
 import type { Response } from "express";
-import type { News } from "../../shared/types.ts";
+import type { News, QuizQuestion } from "../../shared/types.ts";
 
 export function beginSse(res: Response) {
   res.status(200);
@@ -18,6 +18,7 @@ export function replayCachedNews(
   res: Response,
   news: News[],
   requested: number,
+  quiz?: QuizQuestion[],
 ) {
   beginSse(res);
   writeEvent(res, "meta", { total: news.length, requested });
@@ -26,6 +27,10 @@ export function replayCachedNews(
     if (res.writableEnded) return;
 
     writeEvent(res, "item", item);
+  }
+
+  if (quiz && !res.writableEnded) {
+    writeEvent(res, "quiz", { questions: quiz });
   }
 
   if (!res.writableEnded) {

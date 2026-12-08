@@ -24,6 +24,8 @@ function formatNewsOption(value: number): string {
 }
 
 function formatQuestionOption(value: number): string {
+  if (value === 0) return "Sem quiz";
+
   return `${value} ${value === 1 ? "pergunta" : "perguntas"}`;
 }
 
@@ -227,11 +229,15 @@ export default function QueryForm({
   onSubmit,
 }: QueryFormProps) {
   const questionLimits = quizQuestionLimits(count);
-  const questionOptions = Array.from(
-    { length: questionLimits.max - questionLimits.min + 1 },
-    (_, offset) => questionLimits.min + offset,
-  );
-  const questionFixed = questionOptions.length === 1;
+  const questionOptions = [
+    0,
+    ...Array.from(
+      { length: questionLimits.max - questionLimits.min + 1 },
+      (_, offset) => questionLimits.min + offset,
+    ),
+  ];
+  const selectedQuestionCount =
+    questionCount === 0 ? 0 : clampQuizQuestionCount(questionCount, count);
 
   return (
     <form
@@ -298,14 +304,14 @@ export default function QueryForm({
             label="Quantidade de perguntas do quiz"
             options={questionOptions}
             formatOption={formatQuestionOption}
-            value={clampQuizQuestionCount(questionCount, count)}
+            value={selectedQuestionCount}
             onChange={onQuestionCountChange}
-            disabled={loading || questionFixed}
+            disabled={loading}
           />
 
-          {questionFixed && (
+          {selectedQuestionCount === 0 && (
             <p className="form-note">
-              Com 1 notícia, o quiz tem 1 pergunta.
+              Apenas as notícias serão geradas; você ainda pode montar o quiz depois.
             </p>
           )}
         </fieldset>

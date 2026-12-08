@@ -33,6 +33,37 @@ describe("newsQuerySchema", () => {
       newsQuerySchema.safeParse({ category: "sports", count: "5" }).success,
     ).toBe(false);
   });
+
+  it("usa quizCount padrão 0 quando omitido", () => {
+    const parsed = newsQuerySchema.safeParse({
+      category: "latest",
+      count: "5",
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.quizCount).toBe(0);
+  });
+
+  it.each(["0", "1", "3", "10"])("aceita quizCount %s", (quizCount) => {
+    const parsed = newsQuerySchema.safeParse({
+      category: "latest",
+      count: "5",
+      quizCount,
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.quizCount).toBe(Number(quizCount));
+  });
+
+  it.each(["-1", "11", "1.5", "abc"])("recusa quizCount %s", (quizCount) => {
+    expect(
+      newsQuerySchema.safeParse({
+        category: "latest",
+        count: "5",
+        quizCount,
+      }).success,
+    ).toBe(false);
+  });
 });
 
 const article = {

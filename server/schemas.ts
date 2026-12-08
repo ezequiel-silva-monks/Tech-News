@@ -9,6 +9,7 @@ export const categorySchema = z.enum(["latest", "headlines"]);
 export const newsQuerySchema = z.object({
   category: categorySchema,
   count: z.coerce.number().int().min(1).max(MAX_NEWS),
+  quizCount: z.coerce.number().int().min(0).max(MAX_NEWS).default(0),
 });
 
 export const articleSchema = z.object({
